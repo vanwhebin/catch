@@ -1,0 +1,16 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(go run:*)",
+      "Bash(go mod:*)",
+      "Bash(go:*)",
+      "Bash(where go)",
+      "Bash(set GOROOT=F:programsgolang)",
+      "Bash(set GOPATH=F:codego)",
+      "Bash(.catch.exe -help)",
+      "Bash(./catch.exe -help)",
+      "Bash(./catch.exe -port 8080)"
+    ],
+    "deny": []
+  }
+}
