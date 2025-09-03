@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"math/big"
 	"net"
 	"os"
@@ -14,60 +15,79 @@ import (
 )
 
 func generateSelfSignedCert() (tls.Certificate, error) {
+	// Reuse existing certificate if present
+	if _, err := os.Stat("cert.pem"); err == nil {
+		if _, errK := os.Stat("key.pem"); errK == nil {
+			if cert, err := tls.LoadX509KeyPair("cert.pem", "key.pem"); err == nil {
+				return cert, nil
+			}
+		}
+	}
+
 	// Generate private key
 	priv, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		return tls.Certificate{}, err
 	}
 
-	// Create certificate template
-	template := x509.Certificate{
-		SerialNumber: big.NewInt(1),
-		Subject: pkix.Name{
-			Organization:  []string{"Traffic Proxy Capture"},
-			Country:       []string{"US"},
-			Province:      []string{""},
-			Locality:      []string{""},
-			StreetAddress: []string{""},
-			PostalCode:    []string{""},
-		},
-		NotBefore:    time.Now(),
-		NotAfter:     time.Now().Add(365 * 24 * time.Hour), // Valid for 1 year
-		KeyUsage:     x509.KeyUsageKeyEncipherment | x509.KeyUsageDigitalSignature,
-		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-		IPAddresses:  []net.IP{net.IPv4(127, 0, 0, 1), net.IPv6loopback},
-		DNSNames:     []string{"localhost"},
+	// Create CA certificate template (self-signed)
+	serialLimit := new(big.Int).Lsh(big.NewInt(1), 128)
+	serialNumber, err := rand.Int(rand.Reader, serialLimit)
+	if err != nil {
+		return tls.Certificate{}, err
 	}
 
-	// Create certificate
+	template := x509.Certificate{
+		SerialNumber:          serialNumber,
+		Subject:               pkix.Name{Organization: []string{"Traffic Proxy Capture CA"}, Country: []string{"US"}},
+		NotBefore:             time.Now().Add(-5 * time.Minute),
+		NotAfter:              time.Now().Add(5 * 365 * 24 * time.Hour),
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign | x509.KeyUsageKeyEncipherment | x509.KeyUsageDigitalSignature,
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+		IPAddresses:           []net.IP{net.IPv4(127, 0, 0, 1), net.IPv6loopback},
+		DNSNames:              []string{"localhost"},
+	}
+
 	certDER, err := x509.CreateCertificate(rand.Reader, &template, &template, &priv.PublicKey, priv)
 	if err != nil {
 		return tls.Certificate{}, err
 	}
 
-	// Save certificate to file
-	certOut, err := os.Create("cert.pem")
-	if err != nil {
+	// Save certificate and key
+	if err := writePEMFile("cert.pem", &pem.Block{Type: "CERTIFICATE", Bytes: certDER}); err != nil {
 		return tls.Certificate{}, err
 	}
-	defer certOut.Close()
-
-	pem.Encode(certOut, &pem.Block{Type: "CERTIFICATE", Bytes: certDER})
-
-	// Save private key to file
-	keyOut, err := os.Create("key.pem")
-	if err != nil {
-		return tls.Certificate{}, err
-	}
-	defer keyOut.Close()
-
 	privBytes, err := x509.MarshalPKCS8PrivateKey(priv)
 	if err != nil {
 		return tls.Certificate{}, err
 	}
+	if err := writePEMFile("key.pem", &pem.Block{Type: "PRIVATE KEY", Bytes: privBytes}); err != nil {
+		return tls.Certificate{}, err
+	}
 
-	pem.Encode(keyOut, &pem.Block{Type: "PRIVATE KEY", Bytes: privBytes})
+	cert, err := tls.LoadX509KeyPair("cert.pem", "key.pem")
+	if err != nil {
+		return tls.Certificate{}, err
+	}
+	if len(cert.Certificate) == 0 {
+		return tls.Certificate{}, errors.New("no certificate data found")
+	}
+	parsed, err := x509.ParseCertificate(cert.Certificate[0])
+	if err != nil {
+		return tls.Certificate{}, err
+	}
+	if !parsed.IsCA {
+		return tls.Certificate{}, errors.New("generated certificate is not a CA")
+	}
+	return cert, nil
+}
 
-	// Load and return certificate
-	return tls.LoadX509KeyPair("cert.pem", "key.pem")
+func writePEMFile(path string, block *pem.Block) error {
+	f, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return pem.Encode(f, block)
 }

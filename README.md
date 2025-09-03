@@ -41,6 +41,23 @@ go run . -help
    - 主机：`127.0.0.1`
    - 端口：`8080`（或你指定的端口）
 
+### 信任自签名根证书（消除HTTPS警告）
+- 运行工具后，会生成根CA证书 `cert.pem` 与私钥 `key.pem`（已持久化复用）。
+- 将 `cert.pem` 导入到系统/浏览器的“受信任的根证书颁发机构”。
+
+Windows/Chrome/Edge：
+1. Win + R 输入 `certmgr.msc`
+2. 受信任的根证书颁发机构 → 证书 → 右键导入
+3. 选择 `cert.pem`（如果需要，先用OpenSSL转换为 `.cer`：`openssl x509 -in cert.pem -out cert.cer`）
+4. 重启浏览器
+
+Firefox（独立证书库）：
+1. 设置 → 隐私与安全 → 证书 → 查看证书
+2. “证书机构” → 导入 → 选择 `cert.pem` → 勾选“信任此CA以标识网站”
+3. 确认并重启Firefox
+
+注意：导入后，浏览器将信任代理动态签发的网站证书，从而可无警告地拦截HTTPS进行调试。
+
 ### Postman配置
 1. 打开Postman设置
 2. 进入Proxy选项卡
@@ -54,7 +71,7 @@ go run . -help
 工具运行时会生成以下文件：
 
 - `traffic.log` - JSON格式的详细流量日志
-- `cert.pem` - 自签名证书（用于HTTPS拦截）
+- `cert.pem` - 自签名根CA证书（用于HTTPS拦截/动态签发）
 - `key.pem` - 私钥文件
 
 ## 日志格式
